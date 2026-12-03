@@ -45,8 +45,8 @@ func (l agentLogCapture) Write(p []byte) (n int, err error) {
 		msg = nats.NewMsg(models.AgentEmitMetricsSubject(l.namespace, l.workloadID))
 	}
 
-	msg.Header.Add(models.NexGroupHeader, "") // TODO: add group label
-	msg.Header.Add(models.NexNamespaceHeader, l.namespace)
+	msg.Header.Add(models.NexGroupMetaKey, "") // TODO: add group label
+	msg.Header.Add(models.NexNamespaceMetaKey, l.namespace)
 	msg.Data = p
 
 	err = l.nc.PublishMsg(msg)

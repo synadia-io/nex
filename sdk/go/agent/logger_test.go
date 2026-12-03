@@ -32,5 +32,5 @@ func TestLogCapturePublishesWithHeaders(t *testing.T) {
 	m, err := sub.NextMsg(2 * time.Second)
 	be.NilErr(t, err)
 	be.Equal(t, "hello\n", string(m.Data))
-	be.Equal(t, "ns1", m.Header.Get(models.NexNamespaceHeader))
+	be.Equal(t, "ns1", m.Header.Get(models.NexNamespaceMetaKey))
 }
