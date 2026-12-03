@@ -11,7 +11,7 @@ require (
 	github.com/jedib0t/go-pretty/v6 v6.7.8
 	github.com/nats-io/jsm.go v0.3.1-0.20260116154816-a772222ebcf0
 	github.com/nats-io/nats-server/v2 v2.12.6
-	github.com/nats-io/nats.go v1.56.0
+	github.com/nats-io/nats.go v1.56.1-0.20261203162946-1be92d7e464b
 	github.com/nats-io/natscli v0.3.2
 	github.com/nats-io/nkeys v0.4.16
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.2
