@@ -131,3 +131,46 @@ func TestAgentRegistrationsHardTTLEvicts(t *testing.T) {
 
 	be.Equal(t, 0, ar.Count())
 }
+
+// TestAgentRegistrationsFirstHeartbeatMakesAgentHealthy checks that Add has
+// the heartbeat subscription in place when it returns. The agent sends its
+// first heartbeat as soon as it gets the registration reply. Before this fix
+// the node could lose that heartbeat, and the agent stayed out of auctions
+// until the next heartbeat 10s later.
+func TestAgentRegistrationsFirstHeartbeatMakesAgentHealthy(t *testing.T) {
+	s := startNatsServer(t, t.TempDir())
+	defer s.Shutdown()
+
+	nc, err := nats.Connect(s.ClientURL())
+	be.NilErr(t, err)
+	defer nc.Close()
+
+	agentNc, err := nats.Connect(s.ClientURL())
+	be.NilErr(t, err)
+	defer agentNc.Close()
+
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	ar := NewAgentRegistrations(t.Context(), nodePub, nc, logger)
+
+	reg := &AgentRegistration{ID: "agent-1", RegisterRequest: &models.RegisterAgentRequest{RegisterType: "inmem"}}
+	be.NilErr(t, ar.Add(reg))
+	ar.rwLock.RLock()
+	sub := ar.heartbeatSubs[reg.ID]
+	ar.rwLock.RUnlock()
+	be.Nonzero(t, sub)
+	be.NilErr(t, nc.Flush())
+
+	hb, err := json.Marshal(models.AgentHeartbeat{Summary: models.AgentSummary{State: string(models.AgentStateRunning)}})
+	be.NilErr(t, err)
+	be.NilErr(t, agentNc.Publish(models.AgentAPIHeartbeatSubject(nodePub, reg.ID), hb))
+	be.NilErr(t, agentNc.Flush())
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, err := ar.GetByRegisterType("inmem"); err == nil {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("agent is not healthy after its first heartbeat")
+}
