@@ -208,8 +208,17 @@ func (ar *AgentRegistrations) Add(reg *AgentRegistration) error {
 	// not immediately graded Offline (and evicted) before its first heartbeat
 	// lands -- a zero time reads as "decades since last heartbeat".
 	reg.lastHeartbeat = time.Now()
-	go ar.startAgentHeartbeatMonitor(reg)
 
+	// Subscribe before the node replies to the registration. The agent sends
+	// its first heartbeat as soon as it gets the reply. If the subscription is
+	// not in place, the node loses that heartbeat and the agent stays out of
+	// placement until the next one.
+	sub, err := ar.subscribeHeartbeat(reg)
+	if err != nil {
+		return fmt.Errorf("failed to subscribe to agent heartbeat: %w", err)
+	}
+
+	ar.heartbeatSubs[reg.ID] = sub
 	ar.Registrations[reg.ID] = reg
 	return nil
 }
@@ -234,8 +243,8 @@ func (ar *AgentRegistrations) Remove(id string) {
 	delete(ar.Registrations, id)
 }
 
-func (ar *AgentRegistrations) startAgentHeartbeatMonitor(a *AgentRegistration) {
-	sub, err := ar.nc.Subscribe(models.AgentAPIHeartbeatSubject(ar.nodeID, a.ID), func(msg *nats.Msg) {
+func (ar *AgentRegistrations) subscribeHeartbeat(a *AgentRegistration) (*nats.Subscription, error) {
+	return ar.nc.Subscribe(models.AgentAPIHeartbeatSubject(ar.nodeID, a.ID), func(msg *nats.Msg) {
 		var agentHeartbeat models.AgentHeartbeat
 		if err := json.Unmarshal(msg.Data, &agentHeartbeat); err != nil {
 			ar.logger.Error("failed to unmarshal agent heartbeat", slog.String("agent_id", a.ID), slog.String("error", err.Error()))
@@ -258,13 +267,6 @@ func (ar *AgentRegistrations) startAgentHeartbeatMonitor(a *AgentRegistration) {
 		a.lastHeartbeatData = agentHeartbeat.Summary
 		a.rwLock.Unlock()
 	})
-	if err != nil {
-		fmt.Printf("Error subscribing to agent heartbeat: %v\n", err)
-		return
-	}
-	ar.rwLock.Lock()
-	ar.heartbeatSubs[a.ID] = sub
-	ar.rwLock.Unlock()
 }
 
 func (ar *AgentRegistrations) startHealthMonitor() {
