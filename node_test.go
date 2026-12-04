@@ -242,6 +242,53 @@ func TestNodeInfoHandler(t *testing.T) {
 	be.Equal(t, "false", resp.Tags["nex.lameduck"])
 }
 
+func TestNodeNamespacePingHandlerWithoutAgents(t *testing.T) {
+	s := startNatsServer(t)
+	defer s.Shutdown()
+
+	nc, err := nats.Connect(s.ClientURL())
+	be.NilErr(t, err)
+	defer nc.Close()
+
+	kp, err := nkeys.CreateServer()
+	be.NilErr(t, err)
+
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+
+	nn, err := NewNexNode(
+		WithNatsConn(nc),
+		WithLogger(logger),
+		WithNodeKeyPair(kp),
+	)
+	be.NilErr(t, err)
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second*30)
+	defer cancel()
+
+	go func() {
+		<-ctx.Done()
+		be.NilErr(t, nn.Shutdown())
+	}()
+
+	be.NilErr(t, nn.Start())
+
+	be.NilErr(t, nn.IsReady(10*time.Second))
+
+	reqB, err := json.Marshal(models.AgentListWorkloadsRequest{Namespace: models.SystemNamespace})
+	be.NilErr(t, err)
+
+	msg, err := nc.Request(models.NamespacePingRequestSubject(models.SystemNamespace), reqB, time.Second*3)
+	be.NilErr(t, err)
+
+	cancel()
+	be.NilErr(t, nn.WaitForShutdown())
+
+	be.Equal(t, "", msg.Header.Get("Nats-Service-Error-Code"))
+	resp := models.AgentListWorkloadsResponse{}
+	be.NilErr(t, json.Unmarshal(msg.Data, &resp))
+	be.Equal(t, 0, len(resp))
+}
+
 func TestNodeLameduckHandlerWithTag(t *testing.T) {
 	s := startNatsServer(t)
 	defer s.Shutdown()
