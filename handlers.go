@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"iter"
 	"log/slog"
 	"maps"
 	"math/rand"
@@ -121,7 +122,7 @@ func (n *NexNode) handleLameduck() func(micro.Request) {
 
 		// TODO: Adds agentid to lameduck response
 		var errs error
-		msgs, err := natsext.RequestMany(n.ctx, n.nc, models.AgentAPISetLameduckSubject(pubKey), ldReqB, natsext.RequestManyMaxMessages(n.registeredAgents.Count()))
+		msgs, err := n.requestAgents(n.ctx, models.AgentAPISetLameduckSubject(pubKey), ldReqB)
 		if err == nil && msgs != nil {
 			msgs(func(m *nats.Msg, err error) bool {
 				if err == nil {
@@ -448,7 +449,7 @@ func (n *NexNode) handleStopWorkload() func(micro.Request) {
 		// stopConfirmBudget.
 		stopCtx, stopCancel := context.WithTimeout(n.ctx, stopConfirmBudget)
 		defer stopCancel()
-		msgs, err := natsext.RequestMany(stopCtx, n.nc, models.AgentAPIStopWorkloadRequestSubject(pubKey, workloadID), r.Data(), natsext.RequestManyMaxMessages(n.registeredAgents.Count()))
+		msgs, err := n.requestAgents(stopCtx, models.AgentAPIStopWorkloadRequestSubject(pubKey, workloadID), r.Data())
 		if err == nil && msgs != nil {
 			msgs(func(m *nats.Msg, e error) bool {
 				if e == nil && m.Data != nil && string(m.Data) != "null" {
@@ -1129,7 +1130,7 @@ func (n *NexNode) replaceWorkload(workloadID string, current, def models.StartWo
 	// shorter than a legitimate synchronous stop -- see stopConfirmBudget.
 	stopped := false
 	stopCtx, stopCancel := context.WithTimeout(n.ctx, stopConfirmBudget)
-	msgs, err := natsext.RequestMany(stopCtx, n.nc, models.AgentAPIStopWorkloadRequestSubject(pubKey, workloadID), stopReqB, natsext.RequestManyMaxMessages(n.registeredAgents.Count()))
+	msgs, err := n.requestAgents(stopCtx, models.AgentAPIStopWorkloadRequestSubject(pubKey, workloadID), stopReqB)
 	if err == nil && msgs != nil {
 		msgs(func(m *nats.Msg, e error) bool {
 			if e == nil && m.Data != nil && string(m.Data) != "null" {
@@ -1237,7 +1238,7 @@ func (n *NexNode) handleNamespacePing() func(micro.Request) {
 		}
 
 		resp := models.AgentListWorkloadsResponse{}
-		msgs, err := natsext.RequestMany(n.ctx, n.nc, models.AgentAPIQueryWorkloadsSubject(pubKey), r.Data(), natsext.RequestManyMaxMessages(n.registeredAgents.Count()))
+		msgs, err := n.requestAgents(n.ctx, models.AgentAPIQueryWorkloadsSubject(pubKey), r.Data())
 		if err != nil {
 			n.handlerError(r, err, models.ErrCodeInternalServerError, "failed to publish query workloads request")
 			return
@@ -1580,4 +1581,14 @@ func (n *NexNode) handlerError(r micro.Request, err error, code, msg string) {
 	if sendErr != nil {
 		n.logger.Error("failed to send micro request error message", slog.String("err", sendErr.Error()), slog.String("error_id", errorID))
 	}
+}
+
+// requestAgents sends a request to every registered agent and returns the
+// replies. It returns a nil iterator and a nil error if no agent is registered.
+func (n *NexNode) requestAgents(ctx context.Context, subject string, data []byte) (iter.Seq2[*nats.Msg, error], error) {
+	count := n.registeredAgents.Count()
+	if count == 0 {
+		return nil, nil
+	}
+	return natsext.RequestMany(ctx, n.nc, subject, data, natsext.RequestManyMaxMessages(count))
 }
