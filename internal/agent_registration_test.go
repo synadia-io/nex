@@ -46,6 +46,68 @@ func TestAgentRegistrationsRemoveFreesID(t *testing.T) {
 	be.Equal(t, 1, ar.Count())
 }
 
+// A new agent must be placeable before its first heartbeat. Auctions use
+// GetByRegisterType, which returns only healthy agents.
+func TestAgentRegistrationsAddIsPlaceable(t *testing.T) {
+	s := startNatsServer(t, t.TempDir())
+	defer s.Shutdown()
+
+	nc, err := nats.Connect(s.ClientURL())
+	be.NilErr(t, err)
+	defer nc.Close()
+
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	ar := NewAgentRegistrations(t.Context(), nodePub, nc, logger)
+
+	reg := &AgentRegistration{ID: "agent-new", RegisterRequest: &models.RegisterAgentRequest{RegisterType: "inmem"}}
+	be.NilErr(t, ar.Add(reg))
+
+	got, err := ar.GetByRegisterType("inmem")
+	be.NilErr(t, err)
+	be.Equal(t, "agent-new", got.ID)
+}
+
+// The agent sends its first heartbeat as soon as the register reply arrives.
+// Core NATS drops it if the node has no subscription yet, so Add must
+// subscribe before it returns.
+func TestAgentRegistrationsAddSubscribesBeforeReturn(t *testing.T) {
+	s := startNatsServer(t, t.TempDir())
+	defer s.Shutdown()
+
+	nc, err := nats.Connect(s.ClientURL())
+	be.NilErr(t, err)
+	defer nc.Close()
+
+	agentNC, err := nats.Connect(s.ClientURL())
+	be.NilErr(t, err)
+	defer agentNC.Close()
+
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	ar := NewAgentRegistrations(t.Context(), nodePub, nc, logger)
+
+	reg := &AgentRegistration{ID: "agent-hb", RegisterRequest: &models.RegisterAgentRequest{RegisterType: "inmem"}}
+	be.NilErr(t, ar.Add(reg))
+
+	hbB, err := json.Marshal(models.AgentHeartbeat{Summary: models.AgentSummary{State: string(models.AgentStateRunning)}})
+	be.NilErr(t, err)
+	be.NilErr(t, agentNC.Publish(models.AgentAPIHeartbeatSubject(nodePub, "agent-hb"), hbB))
+	be.NilErr(t, agentNC.Flush())
+
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		reg.rwLock.RLock()
+		state := reg.lastHeartbeatData.State
+		reg.rwLock.RUnlock()
+		if state == string(models.AgentStateRunning) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("node did not receive the first heartbeat")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 // TestAgentRegistrationsOfflineIsNotEvictedImmediately pins the two-stage
 // health policy: a missed-heartbeat agent is marked Offline (and so excluded
 // from placement, which filters on Healthy) but stays registered, because its
@@ -85,13 +147,11 @@ func TestAgentRegistrationsOfflineIsNotEvictedImmediately(t *testing.T) {
 	hbB, err := json.Marshal(models.AgentHeartbeat{Summary: models.AgentSummary{State: string(models.AgentStateRunning)}})
 	be.NilErr(t, err)
 
-	// Published inside the poll: the heartbeat subscription is set up
-	// asynchronously by Add, so a single publish could race it and vanish.
+	be.NilErr(t, nc.Publish(models.AgentAPIHeartbeatSubject(nodePub, "agent-blip"), hbB))
+	be.NilErr(t, nc.Flush())
+
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		be.NilErr(t, nc.Publish(models.AgentAPIHeartbeatSubject(nodePub, "agent-blip"), hbB))
-		be.NilErr(t, nc.Flush())
-
 		reg.rwLock.RLock()
 		status := reg.HealthStatus
 		reg.rwLock.RUnlock()

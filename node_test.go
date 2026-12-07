@@ -147,6 +147,8 @@ func TestNodeStartStop(t *testing.T) {
 	be.NilErr(t, nn.IsReady(10*time.Second))
 
 	be.Equal(t, 1, nn.registeredAgents.Count())
+	_, err = nn.registeredAgents.GetByRegisterType("inmem")
+	be.NilErr(t, err)
 	// Bump this whenever a node or agent endpoint is added or removed; the
 	// UpdateWorkload control endpoint took it from 22 to 23, and the
 	// RestartWorkload control endpoint took it from 23 to 24.
